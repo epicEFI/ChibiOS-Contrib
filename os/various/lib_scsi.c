@@ -301,14 +301,23 @@ static bool read_capacity10(SCSITarget *scsip, const uint8_t *cmd) {
 
   (void)cmd;
 
-  BlockDeviceInfo bdi;
-  blkGetInfo(scsip->config->blkdev, &bdi);
-  scsi_read_capacity10_response_t ret;
-  ret.block_size      = cpu_to_be32(bdi.blk_size);
-  ret.last_block_addr = cpu_to_be32(bdi.blk_num - 1);
+  if (blkIsInserted(scsip->config->blkdev)) {
+    BlockDeviceInfo bdi;
+    blkGetInfo(scsip->config->blkdev, &bdi);
+    scsi_read_capacity10_response_t ret;
+    ret.block_size      = cpu_to_be32(bdi.blk_size);
+    ret.last_block_addr = cpu_to_be32(bdi.blk_num - 1);
 
-  return transmit_data(scsip, (uint8_t *)&ret,
-                        sizeof(scsi_read_capacity10_response_t));
+    return transmit_data(scsip, (uint8_t *)&ret,
+                          sizeof(scsi_read_capacity10_response_t));
+  } else {
+    // Do not return fake disk size if no media
+    set_sense(scsip, SCSI_SENSE_KEY_NOT_READY,
+                     SCSI_ASENSE_MEDIUM_NOT_PRESENT,
+                     SCSI_ASENSEQ_NO_QUALIFIER);
+    return SCSI_FAILED;
+
+  }
 }
 
 /**
