@@ -494,10 +494,19 @@ static bool test_unit_ready(SCSITarget *scsip, const uint8_t *cmd) {
     return SCSI_FAILED;
   }
   else {
-    warnprintf("SCSI Medium is not inserted.\r\n");
-    set_sense(scsip, SCSI_SENSE_KEY_NOT_READY,
-                     SCSI_ASENSE_MEDIUM_NOT_PRESENT,
+    if (is_inserted == scsip->is_inserted) {
+      // No state change
+      warnprintf("SCSI Medium is not inserted.\r\n");
+      set_sense(scsip, SCSI_SENSE_KEY_NOT_READY,
+                       SCSI_ASENSE_MEDIUM_NOT_PRESENT,
+                       SCSI_ASENSEQ_NO_QUALIFIER);
+      return SCSI_FAILED;
+    }
+    warnprintf("SCSI Medium is just removed.\r\n");
+    set_sense(scsip, SCSI_SENSE_KEY_UNIT_ATTENTION,
+                     0x29, // Power On or Device Reset / Medium Changed
                      SCSI_ASENSEQ_NO_QUALIFIER);
+    scsip->is_inserted = is_inserted;
     return SCSI_FAILED;
   }
 
