@@ -202,17 +202,29 @@ static bool inquiry(SCSITarget *scsip, const uint8_t *cmd) {
  * @notapi
  */
 static bool request_sense(SCSITarget *scsip, const uint8_t *cmd) {
-
-  if (((cmd[1] & 0x01) != 0) || (cmd[4] != sizeof(scsi_sense_response_t))) {
+  // Check the DESC bit (cmd[1] bit 0). We only support fixed format (0).
+  if ((cmd[1] & 0x01) != 0) {
     set_sense(scsip, SCSI_SENSE_KEY_ILLEGAL_REQUEST,
                      SCSI_ASENSE_INVALID_FIELD_IN_CDB,
                      SCSI_ASENSEQ_NO_QUALIFIER);
     return SCSI_FAILED;
   }
-  else {
-    return transmit_data(scsip, (uint8_t *)&scsip->sense,
-                                 sizeof(scsi_sense_response_t));
+
+  // Get the allocation length requested by the host (cmd[4])
+  uint32_t alloc_len = cmd[4];
+  uint32_t transmit_len = sizeof(scsi_sense_response_t);
+
+  // Limit the transmission size to whichever is smaller
+  if (alloc_len < transmit_len) {
+    transmit_len = alloc_len;
   }
+
+  // Always transmit the data if the host asked for bytes
+  if (transmit_len > 0) {
+    return transmit_data(scsip, (uint8_t *)&scsip->sense, transmit_len);
+  }
+
+  return SCSI_SUCCESS;
 }
 
 /**
