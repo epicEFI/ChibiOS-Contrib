@@ -238,7 +238,8 @@ static bool request_sense(SCSITarget *scsip, const uint8_t *cmd) {
  * @notapi
  */
 static bool mode_sense6(SCSITarget *scsip, const uint8_t *cmd) {
-  (void)cmd;
+  // Extract the specific page code requested by Host (Bits 0-5 of Byte 2)
+  uint8_t page_code = cmd[2] & 0x3F;
 
   scsip->mode_sense.byte[0] = sizeof(scsi_mode_sense6_response_t) - 1;
   scsip->mode_sense.byte[1] = 0;
@@ -250,8 +251,35 @@ static bool mode_sense6(SCSITarget *scsip, const uint8_t *cmd) {
   }
   scsip->mode_sense.byte[3] = 0;
 
-  return transmit_data(scsip, (uint8_t *)&scsip->mode_sense,
-                              sizeof(scsi_mode_sense6_response_t));
+  // Check if Host specifically asked for the Caching Page (0x08)
+  // or asked for "All Pages" (0x3F)
+  if (page_code == 0x08 || page_code == 0x3F) {
+    // Cast the memory space right after the 4-byte header to our caching struct
+    scsi_caching_page_t *cache_page = &scsip->mode_sense.caching_page;
+
+    cache_page->page_code = 0x08;
+    // 10 bytes remaining for this page structure
+    cache_page->page_length = sizeof(scsi_caching_page_t) - 2;
+
+    // CRUCIAL: Setting this entire byte to 0x00 explicitly turns off the
+    // WCE (Write Cache Enable) flag. This forces Host into Write-Through mode.
+    cache_page->flags = 0x00;
+
+    // Zero out the rest of the caching page layout parameters
+    cache_page->retention = 0x00;
+    cache_page->prefetch_dis[0] = 0; cache_page->prefetch_dis[1] = 0;
+    cache_page->prefetch_min[0] = 0; cache_page->prefetch_min[1] = 0;
+    cache_page->prefetch_max[0] = 0; cache_page->prefetch_max[1] = 0;
+    cache_page->max_multiplier[0] = 0; cache_page->max_multiplier[1] = 0;
+
+    // Update total transmission size: 4 bytes (header) + 12 bytes (caching page)
+    scsip->mode_sense.byte[0] = (4 + 12) - 1;
+
+    return transmit_data(scsip, (uint8_t *)&scsip->mode_sense, 16);
+  }
+
+  // Fallback: If Host asks for any other page, just send the basic 4-byte header
+  return transmit_data(scsip, (uint8_t *)&scsip->mode_sense, 4);
 }
 
 /**
@@ -512,6 +540,29 @@ static bool test_unit_ready(SCSITarget *scsip, const uint8_t *cmd) {
 
 }
 
+/**
+ * @brief   SCSI synchronize cache (10) command handler.
+ *
+ * @param[in] scsip   pointer to @p SCSITarget structure
+ * @param[in] cmd     pointer to SCSI command data
+ *
+ * @return            The operation status.
+ *
+ * @notapi
+ */
+static bool synchronize_cache(SCSITarget *scsip, const uint8_t *cmd) {
+  (void)cmd;
+
+  if (scsip->config->blkdev != NULL) {
+    blkSync(scsip->config->blkdev);
+  }
+
+  // This command does not transmit any bytes in a Data Phase.
+  // It goes straight to the status phase. Return success so the loop
+  // sends a clean Command Status Wrapper (CSW) with status 0x00.
+  return SCSI_SUCCESS;
+}
+
 /*===========================================================================*/
 /* Driver interrupt handlers.                                                */
 /*===========================================================================*/
@@ -583,6 +634,11 @@ bool scsiExecCmd(SCSITarget *scsip, const uint8_t *cmd) {
   case SCSI_CMD_VERIFY_10:
     dbgprintf("SCSI_CMD_VERIFY_10\r\n");
     ret = cmd_ignored(scsip, cmd);
+    break;
+
+  case SCSI_CMD_SYNC_10:
+    dbgprintf("SCSI_CMD_VERIFY_10\r\n");
+    ret = synchronize_cache(scsip, cmd);
     break;
 
   default:
