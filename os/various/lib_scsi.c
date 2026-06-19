@@ -540,6 +540,29 @@ static bool test_unit_ready(SCSITarget *scsip, const uint8_t *cmd) {
 
 }
 
+/**
+ * @brief   SCSI synchronize cache (10) command handler.
+ *
+ * @param[in] scsip   pointer to @p SCSITarget structure
+ * @param[in] cmd     pointer to SCSI command data
+ *
+ * @return            The operation status.
+ *
+ * @notapi
+ */
+static bool synchronize_cache(SCSITarget *scsip, const uint8_t *cmd) {
+  (void)cmd;
+
+  if (scsip->config->blkdev != NULL) {
+    blkSync(scsip->config->blkdev);
+  }
+
+  // This command does not transmit any bytes in a Data Phase.
+  // It goes straight to the status phase. Return success so the loop
+  // sends a clean Command Status Wrapper (CSW) with status 0x00.
+  return SCSI_SUCCESS;
+}
+
 /*===========================================================================*/
 /* Driver interrupt handlers.                                                */
 /*===========================================================================*/
@@ -611,6 +634,11 @@ bool scsiExecCmd(SCSITarget *scsip, const uint8_t *cmd) {
   case SCSI_CMD_VERIFY_10:
     dbgprintf("SCSI_CMD_VERIFY_10\r\n");
     ret = cmd_ignored(scsip, cmd);
+    break;
+
+  case SCSI_CMD_SYNC_10:
+    dbgprintf("SCSI_CMD_VERIFY_10\r\n");
+    ret = synchronize_cache(scsip, cmd);
     break;
 
   default:

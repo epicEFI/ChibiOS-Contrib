@@ -41,6 +41,7 @@
 #define SCSI_CMD_READ_10                        0x28
 #define SCSI_CMD_WRITE_10                       0x2A
 #define SCSI_CMD_VERIFY_10                      0x2F
+#define SCSI_CMD_SYNC_10                        0x35
 
 #define SCSI_SENSE_KEY_GOOD                     0x00
 #define SCSI_SENSE_KEY_RECOVERED_ERROR          0x01
