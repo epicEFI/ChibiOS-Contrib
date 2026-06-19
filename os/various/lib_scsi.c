@@ -467,8 +467,19 @@ static bool data_write10(SCSITarget *scsip, const uint8_t *cmd) {
 static bool test_unit_ready(SCSITarget *scsip, const uint8_t *cmd) {
   (void)cmd;
 
-  if (blkIsInserted(scsip->config->blkdev)) {
-    return SCSI_SUCCESS;
+  bool is_inserted = blkIsInserted(scsip->config->blkdev);
+
+  if (is_inserted) {
+    if (is_inserted == scsip->is_inserted) {
+      // No state change
+      return SCSI_SUCCESS;
+    }
+    warnprintf("SCSI Medium is just inserted.\r\n");
+    set_sense(scsip, SCSI_SENSE_KEY_UNIT_ATTENTION,
+                     SCSI_ASENSE_NOT_READY_TO_READY_CHANGE,
+                     SCSI_ASENSEQ_NO_QUALIFIER);
+    scsip->is_inserted = is_inserted;
+    return SCSI_FAILED;
   }
   else {
     warnprintf("SCSI Medium is not inserted.\r\n");
