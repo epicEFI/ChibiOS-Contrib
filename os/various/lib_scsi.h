@@ -284,6 +284,10 @@ struct SCSITarget {
    * @brief   Residue bytes.
    */
   uint32_t                      residue;
+  /**
+   * @brief   Last media state.
+   */
+  bool                          is_inserted;
 };
 
 /*===========================================================================*/

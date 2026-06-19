@@ -202,17 +202,29 @@ static bool inquiry(SCSITarget *scsip, const uint8_t *cmd) {
  * @notapi
  */
 static bool request_sense(SCSITarget *scsip, const uint8_t *cmd) {
-
-  if (((cmd[1] & 0x01) != 0) || (cmd[4] != sizeof(scsi_sense_response_t))) {
+  // Check the DESC bit (cmd[1] bit 0). We only support fixed format (0).
+  if ((cmd[1] & 0x01) != 0) {
     set_sense(scsip, SCSI_SENSE_KEY_ILLEGAL_REQUEST,
                      SCSI_ASENSE_INVALID_FIELD_IN_CDB,
                      SCSI_ASENSEQ_NO_QUALIFIER);
     return SCSI_FAILED;
   }
-  else {
-    return transmit_data(scsip, (uint8_t *)&scsip->sense,
-                                 sizeof(scsi_sense_response_t));
+
+  // Get the allocation length requested by the host (cmd[4])
+  uint32_t alloc_len = cmd[4];
+  uint32_t transmit_len = sizeof(scsi_sense_response_t);
+
+  // Limit the transmission size to whichever is smaller
+  if (alloc_len < transmit_len) {
+    transmit_len = alloc_len;
   }
+
+  // Always transmit the data if the host asked for bytes
+  if (transmit_len > 0) {
+    return transmit_data(scsip, (uint8_t *)&scsip->sense, transmit_len);
+  }
+
+  return SCSI_SUCCESS;
 }
 
 /**
@@ -301,14 +313,23 @@ static bool read_capacity10(SCSITarget *scsip, const uint8_t *cmd) {
 
   (void)cmd;
 
-  BlockDeviceInfo bdi;
-  blkGetInfo(scsip->config->blkdev, &bdi);
-  scsi_read_capacity10_response_t ret;
-  ret.block_size      = cpu_to_be32(bdi.blk_size);
-  ret.last_block_addr = cpu_to_be32(bdi.blk_num - 1);
+  if (blkIsInserted(scsip->config->blkdev)) {
+    BlockDeviceInfo bdi;
+    blkGetInfo(scsip->config->blkdev, &bdi);
+    scsi_read_capacity10_response_t ret;
+    ret.block_size      = cpu_to_be32(bdi.blk_size);
+    ret.last_block_addr = cpu_to_be32(bdi.blk_num - 1);
 
-  return transmit_data(scsip, (uint8_t *)&ret,
-                        sizeof(scsi_read_capacity10_response_t));
+    return transmit_data(scsip, (uint8_t *)&ret,
+                          sizeof(scsi_read_capacity10_response_t));
+  } else {
+    // Do not return fake disk size if no media
+    set_sense(scsip, SCSI_SENSE_KEY_NOT_READY,
+                     SCSI_ASENSE_MEDIUM_NOT_PRESENT,
+                     SCSI_ASENSEQ_NO_QUALIFIER);
+    return SCSI_FAILED;
+
+  }
 }
 
 /**
@@ -458,14 +479,34 @@ static bool data_write10(SCSITarget *scsip, const uint8_t *cmd) {
 static bool test_unit_ready(SCSITarget *scsip, const uint8_t *cmd) {
   (void)cmd;
 
-  if (blkIsInserted(scsip->config->blkdev)) {
-    return SCSI_SUCCESS;
+  bool is_inserted = blkIsInserted(scsip->config->blkdev);
+
+  if (is_inserted) {
+    if (is_inserted == scsip->is_inserted) {
+      // No state change
+      return SCSI_SUCCESS;
+    }
+    warnprintf("SCSI Medium is just inserted.\r\n");
+    set_sense(scsip, SCSI_SENSE_KEY_UNIT_ATTENTION,
+                     SCSI_ASENSE_NOT_READY_TO_READY_CHANGE,
+                     SCSI_ASENSEQ_NO_QUALIFIER);
+    scsip->is_inserted = is_inserted;
+    return SCSI_FAILED;
   }
   else {
-    warnprintf("SCSI Medium is not inserted.\r\n");
-    set_sense(scsip, SCSI_SENSE_KEY_NOT_READY,
-                     SCSI_ASENSE_MEDIUM_NOT_PRESENT,
+    if (is_inserted == scsip->is_inserted) {
+      // No state change
+      warnprintf("SCSI Medium is not inserted.\r\n");
+      set_sense(scsip, SCSI_SENSE_KEY_NOT_READY,
+                       SCSI_ASENSE_MEDIUM_NOT_PRESENT,
+                       SCSI_ASENSEQ_NO_QUALIFIER);
+      return SCSI_FAILED;
+    }
+    warnprintf("SCSI Medium is just removed.\r\n");
+    set_sense(scsip, SCSI_SENSE_KEY_UNIT_ATTENTION,
+                     0x29, // Power On or Device Reset / Medium Changed
                      SCSI_ASENSEQ_NO_QUALIFIER);
+    scsip->is_inserted = is_inserted;
     return SCSI_FAILED;
   }
 
