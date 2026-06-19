@@ -151,12 +151,26 @@ typedef struct {
   uint8_t   byte[6];
 } scsi_mode_sense6_request_t;
 
+// Define the 12-byte Caching Mode Page struct layout
+typedef struct {
+  uint8_t page_code;       // 0x08 (Caching Page)
+  uint8_t page_length;     // 0x0A (10 bytes follow)
+  uint8_t flags;           // Bit 2 is WCE (Write Cache Enable). Set to 0 to disable.
+  uint8_t retention;       // 0x00
+  uint8_t prefetch_dis[2]; // 0x00, 0x00
+  uint8_t prefetch_min[2]; // 0x00, 0x00
+  uint8_t prefetch_max[2]; // 0x00, 0x00
+  uint8_t max_multiplier[2];//0x00, 0x00
+} __attribute__((packed)) scsi_caching_page_t;
+
 /**
  * @brief   Represents SCSI mode sense (6) response structure.
  * @details See SCSI specification.
  */
 typedef struct {
   uint8_t   byte[4];
+  // optional
+  scsi_caching_page_t caching_page;
 } scsi_mode_sense6_response_t;
 
 /**
