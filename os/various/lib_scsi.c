@@ -373,10 +373,15 @@ static bool data_read10(SCSITarget *scsip, const uint8_t *cmd) {
         size_t second_n = n - first_n;
 
         // read first half of buffer
-        // TODO: block error handling
-        blkRead(blkdev, req.first_lba + i, buf, first_n);
+        // A failed block read must fail the SCSI command: the buffer would
+        // otherwise carry stale bytes to the host under SCSI_SUCCESS.
+        if (blkRead(blkdev, req.first_lba + i, buf, first_n)) {
+          set_sense(scsip, SCSI_SENSE_KEY_MEDIUM_ERROR,
+                    SCSI_ASENSE_NO_ADDITIONAL_INFORMATION,
+                    SCSI_ASENSEQ_NO_QUALIFIER);
+          return SCSI_FAILED;
+        }
 
-        // TODO: block error handling
         tr->transmit_wait(tr);
         tr->transmit_start(tr, buf, bs * first_n);
 
@@ -384,10 +389,15 @@ static bool data_read10(SCSITarget *scsip, const uint8_t *cmd) {
 
         if (second_n) {
           // read second half of buffer while first are transfered over USB
-          // TODO: block error handling
-          blkRead(blkdev, req.first_lba + i, buf + bs * first_n, second_n);
+          if (blkRead(blkdev, req.first_lba + i, buf + bs * first_n, second_n)) {
+            // let the first half finish before reporting the failure
+            tr->transmit_wait(tr);
+            set_sense(scsip, SCSI_SENSE_KEY_MEDIUM_ERROR,
+                      SCSI_ASENSE_NO_ADDITIONAL_INFORMATION,
+                      SCSI_ASENSEQ_NO_QUALIFIER);
+            return SCSI_FAILED;
+          }
 
-          // TODO: block error handling
           tr->transmit_wait(tr);
           tr->transmit_start(tr, buf + bs * first_n, bs * second_n);
 
@@ -399,8 +409,12 @@ static bool data_read10(SCSITarget *scsip, const uint8_t *cmd) {
       while (i < req.blk_cnt) {
         size_t n = n_bufs > (req.blk_cnt - i) ? (req.blk_cnt - i) : n_bufs;
 
-        // TODO: block error handling
-        blkRead(blkdev, req.first_lba + i, buf, n);
+        if (blkRead(blkdev, req.first_lba + i, buf, n)) {
+          set_sense(scsip, SCSI_SENSE_KEY_MEDIUM_ERROR,
+                    SCSI_ASENSE_NO_ADDITIONAL_INFORMATION,
+                    SCSI_ASENSEQ_NO_QUALIFIER);
+          return SCSI_FAILED;
+        }
         tr->transmit(tr, buf, bs * n);
         i += n;
       }
@@ -439,9 +453,13 @@ static bool data_write10(SCSITarget *scsip, const uint8_t *cmd) {
     while (i < req.blk_cnt) {
       size_t n = n_bufs > (req.blk_cnt - i) ? (req.blk_cnt - i) : n_bufs;
 
-      // TODO: block error handling
       tr->receive(tr, buf, bs * n);
-      blkWrite(blkdev, req.first_lba + i, buf, n);
+      if (blkWrite(blkdev, req.first_lba + i, buf, n)) {
+        set_sense(scsip, SCSI_SENSE_KEY_MEDIUM_ERROR,
+                  SCSI_ASENSE_NO_ADDITIONAL_INFORMATION,
+                  SCSI_ASENSEQ_NO_QUALIFIER);
+        return SCSI_FAILED;
+      }
       i += n;
     }
   }
